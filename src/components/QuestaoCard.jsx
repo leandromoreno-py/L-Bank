@@ -3,7 +3,7 @@ import { linksAssinados, supabase } from '../supabase'
 
 // Mostra uma questão. modo "treino": corrige na hora.
 // modo "simulado": só registra a marcação (correção no final).
-export default function QuestaoCard({ q, indice, modo = 'treino', simuladoId, marcadaInicial, onMarcar, revelar = false }) {
+export default function QuestaoCard({ q, indice, modo = 'treino', marcadaInicial, onMarcar, revelar = false, previa = false }) {
   const [marcada, setMarcada] = useState(marcadaInicial ?? null)
   const [imgs, setImgs] = useState([])
   const corrigir = modo === 'treino' ? marcada !== null : revelar
@@ -17,7 +17,7 @@ export default function QuestaoCard({ q, indice, modo = 'treino', simuladoId, ma
     if (modo === 'simulado' && revelar) return
     setMarcada(letra)
     onMarcar?.(q.id, letra)
-    if (modo === 'treino') {
+    if (modo === 'treino' && !previa) {
       await supabase.from('respostas').insert({
         questao_id: q.id, marcada: letra, correta: letra === q.gabarito,
       })
@@ -31,7 +31,7 @@ export default function QuestaoCard({ q, indice, modo = 'treino', simuladoId, ma
       <div className="meta">
         {indice != null && <strong>{indice}.</strong>}
         <span>{origem}</span>
-        <span className="etiqueta">{[q.area, q.disciplina, q.assunto].filter(Boolean).join(' › ')}</span>
+        {q.area && <span className="etiqueta">{[q.area, q.disciplina, q.assunto].filter(Boolean).join(" › ")}</span>}
       </div>
       {q.texto_base && <div className="texto-base">{q.texto_base}</div>}
       {imgs.map((src) => <img key={src} src={src} alt="" className="figura" />)}

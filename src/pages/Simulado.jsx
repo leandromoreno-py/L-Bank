@@ -77,7 +77,7 @@ export default function Simulado() {
       </div>
       {questoes.map((q, i) => (
         <QuestaoCard
-          key={q.id} q={q} indice={i + 1} modo="simulado" simuladoId={id}
+          key={q.id} q={q} indice={i + 1} modo="simulado"
           marcadaInicial={marcacoes[q.id]} revelar={terminado}
           onMarcar={(qid, letra) => setMarcacoes((m) => ({ ...m, [qid]: letra }))}
         />

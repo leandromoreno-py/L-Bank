@@ -63,3 +63,56 @@ button.link { background: none; border: 0; color: var(--sutil); padding: 4px; te
 .imagens figure { margin: 0; display: grid; } .imagens img { max-height: 120px; border-radius: 6px; }
 .botao-arquivo { border: 1px dashed var(--borda); padding: 8px 12px; border-radius: 6px; cursor: pointer; }
 .acoes { justify-content: flex-end; }
+
+/* ---------- Crivo ---------- */
+main:has(.crivo) { max-width: none; padding-bottom: 24px; }
+.crivo-topo { display: flex; justify-content: space-between; align-items: end; gap: 16px; flex-wrap: wrap; }
+.crivo-topo h2 { margin: 4px 0 0; }
+.crivo-topo a { text-decoration: none; }
+.fila { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0; }
+.chip { min-width: 38px; padding: 4px 8px; font-size: 13px; background: #fff; color: var(--texto); border: 1px solid var(--borda); }
+.chip.aprovada { background: var(--certo-claro); border-color: var(--certo); color: var(--certo); }
+.chip.rejeitada { background: var(--erro-claro); border-color: var(--erro); color: var(--erro); text-decoration: line-through; }
+.chip.atual { outline: 2px solid var(--pri); outline-offset: 1px; font-weight: 700; }
+
+.crivo-grade { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.painel-esquerdo { position: sticky; top: 70px; height: calc(100vh - 86px); display: flex; flex-direction: column; background: var(--cartao); border: 1px solid var(--borda); border-radius: 10px; overflow: hidden; }
+.painel-esquerdo .abas { margin: 0; padding: 8px; border-bottom: 1px solid var(--borda); }
+.visor { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.visor-barra { display: flex; gap: 6px; align-items: center; padding: 8px; border-bottom: 1px solid var(--borda); font-size: 14px; flex-wrap: wrap; }
+.visor-barra button { padding: 4px 10px; }
+.visor-barra .espaco { flex: 1; }
+.visor-dica { margin: 0; padding: 8px; display: flex; gap: 8px; align-items: center; background: #fff7e6; font-size: 14px; }
+.visor-rolagem { flex: 1; overflow: auto; background: #e9e7e1; padding: 12px; }
+.visor-pagina { position: relative; width: fit-content; margin: 0 auto; box-shadow: 0 1px 4px rgba(0,0,0,.15); background: #fff; }
+.visor-pagina canvas { display: block; }
+.visor-pagina.mira { cursor: crosshair; touch-action: none; user-select: none; }
+.regiao { position: absolute; border: 2px dashed var(--pri); background: rgba(47, 93, 138, .06); pointer-events: none; }
+.selecao { position: absolute; border: 2px solid #d9822b; background: rgba(217, 130, 43, .12); pointer-events: none; }
+.previa { flex: 1; overflow: auto; padding: 12px; background: var(--fundo); }
+
+.caixas { display: grid; gap: 12px; }
+.caixa-cabecalho { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.selo { font-size: 12px; padding: 1px 8px; border-radius: 99px; background: #eee; }
+.selo.aprovada { background: var(--certo-claro); color: var(--certo); }
+.selo.rejeitada { background: var(--erro-claro); color: var(--erro); }
+.caixa { background: var(--cartao); border: 1px solid var(--borda); border-radius: 10px; padding: 10px 14px 14px; margin: 0; display: grid; gap: 8px; }
+.caixa legend { font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--pri); padding: 0 6px; }
+.caixa .sutil { margin: 0; font-size: 13px; }
+.alternador { display: inline-flex; }
+.alternador button { background: #fff; color: var(--texto); border-color: var(--borda); border-radius: 0; padding: 4px 12px; }
+.alternador button:first-child { border-radius: 6px 0 0 6px; }
+.alternador button:last-child { border-radius: 0 6px 6px 0; }
+.alternador button.ativa { background: var(--pri); color: #fff; border-color: var(--pri); }
+.alt-edicao { display: grid; grid-template-columns: 36px 1fr; gap: 8px; align-items: start; }
+.alt-edicao .letra { padding: 6px 0; background: #fff; color: var(--texto); border-color: var(--borda); font-weight: 700; }
+.alt-edicao.gabarito .letra { background: var(--certo); border-color: var(--certo); color: #fff; }
+.alt-edicao.gabarito textarea { border-color: var(--certo); }
+.imagens figure { margin: 0; display: grid; justify-items: center; }
+.imagens figcaption { display: flex; gap: 2px; }
+.acoes-fixas { position: sticky; bottom: 0; display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; padding: 10px 0; background: var(--fundo); border-top: 1px solid var(--borda); }
+
+@media (max-width: 900px) {
+  .crivo-grade { grid-template-columns: 1fr; }
+  .painel-esquerdo { position: static; height: 65vh; }
+}

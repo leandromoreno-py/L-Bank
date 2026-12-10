@@ -1,152 +1,301 @@
-import { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
 import { linksAssinados, supabase } from '../supabase'
-import { AREAS, DISCIPLINAS, alternativasVazias } from '../constantes'
+import { AREAS, DISCIPLINAS, LETRAS, alternativasVazias } from '../constantes'
+import VisorOriginal, { usePaginas } from '../components/VisorOriginal'
+import QuestaoCard from '../components/QuestaoCard'
 
-// Crivo do autor: revisar cada questão extraída e decidir se entra no banco
+const ROTULO_STATUS = { rascunho: 'A revisar', aprovada: 'Aprovada', rejeitada: 'Rejeitada' }
+
+// Crivo do autor: o original de um lado, a questão em caixas do outro
 export default function Crivo() {
   const { provaId } = useParams()
   const [prova, setProva] = useState(null)
-  const [originais, setOriginais] = useState([])
+  const [arquivos, setArquivos] = useState(null)
   const [questoes, setQuestoes] = useState([])
-  const [aba, setAba] = useState('rascunho')
+  const [atualId, setAtualId] = useState(null)
+  const [q, setQ] = useState(null)          // questão em edição
+  const [sujo, setSujo] = useState(false)
+  const [pagina, setPagina] = useState(1)
+  const [painel, setPainel] = useState('original')
+  const [aviso, setAviso] = useState('')
+  const paginas = usePaginas(arquivos)
 
-  async function carregar() {
+  async function carregar(manterId) {
     const { data: p } = await supabase.from('provas').select('*').eq('id', provaId).single()
     const { data: qs } = await supabase.from('questoes').select('*').eq('prova_id', provaId).order('numero')
     setProva(p)
     setQuestoes(qs ?? [])
-    setOriginais(await linksAssinados('provas', p.arquivos).catch(() => []))
+    const urls = await linksAssinados('provas', p.arquivos).catch(() => [])
+    setArquivos((ant) => ant ?? p.arquivos.map((caminho, i) => ({ caminho, url: urls[i] })))
+    const alvo = (qs ?? []).find((x) => x.id === manterId) ?? (qs ?? []).find((x) => x.status === 'rascunho') ?? qs?.[0]
+    if (alvo) abrir(alvo)
   }
   useEffect(() => { carregar() }, [provaId]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  function abrir(questao) {
+    setAtualId(questao.id)
+    setQ(questao)
+    setSujo(false)
+    setAviso('')
+    if (questao.origem?.pagina) setPagina(questao.origem.pagina)
+  }
+
+  function trocar(questao) {
+    if (sujo && !confirm('Há alterações não salvas nesta questão. Descartar?')) return
+    abrir(questao)
+  }
+
+  const editar = (mudancas) => { setQ((x) => ({ ...x, ...mudancas })); setSujo(true) }
+
+  async function salvar(status) {
+    const campos = {
+      numero: q.numero ? Number(q.numero) : null,
+      area: q.area || null, disciplina: q.disciplina || null, assunto: q.assunto || null,
+      dificuldade: q.dificuldade ? Number(q.dificuldade) : null,
+      texto_base: q.texto_base || null, enunciado: q.enunciado ?? '',
+      alternativas: q.alternativas, gabarito: q.gabarito || null,
+      comentario: q.comentario || null, nota_crivo: q.nota_crivo || null,
+      origem: q.origem?.pagina ? q.origem : { ...q.origem, pagina },
+    }
+    if (status === 'aprovada') {
+      const faltando = []
+      if (!campos.enunciado.trim()) faltando.push('comando')
+      if (!campos.gabarito) faltando.push('gabarito')
+      if (!campos.area) faltando.push('área')
+      if (campos.alternativas.some((a) => !a.texto.trim())) faltando.push('texto de todas as alternativas')
+      if (faltando.length) return setAviso(`Para aprovar, preencha: ${faltando.join(', ')}.`)
+    }
+    if (status) Object.assign(campos, { status, revisada_em: new Date().toISOString() })
+    const { error } = await supabase.from('questoes').update(campos).eq('id', q.id)
+    if (error) return setAviso('Erro ao salvar.')
+    if (status === 'aprovada' && prova.status === 'importando') {
+      await supabase.from('provas').update({ status: 'em_crivo' }).eq('id', provaId)
+    }
+    setSujo(false)
+    setAviso('')
+
+    // Atualiza a lista e, ao decidir, pula para a próxima questão a revisar
+    const lista = questoes.map((x) => (x.id === q.id ? { ...x, ...campos } : x))
+    setQuestoes(lista)
+    if (status) {
+      const i = lista.findIndex((x) => x.id === q.id)
+      const proxima = [...lista.slice(i + 1), ...lista.slice(0, i)].find((x) => x.status === 'rascunho')
+      if (proxima) abrir(proxima)
+      else setQ({ ...q, ...campos })
+    }
+  }
+
   async function novaQuestao() {
-    const numero = Math.max(0, ...questoes.map((q) => q.numero ?? 0)) + 1
-    await supabase.from('questoes').insert({
-      prova_id: provaId, numero, enunciado: '', alternativas: alternativasVazias(),
-    })
-    setAba('rascunho')
-    carregar()
+    if (sujo && !confirm('Há alterações não salvas nesta questão. Descartar?')) return
+    const numero = Math.max(0, ...questoes.map((x) => x.numero ?? 0)) + 1
+    const { data } = await supabase.from('questoes').insert({
+      prova_id: provaId, numero, enunciado: '', alternativas: alternativasVazias(), origem: { pagina },
+    }).select().single()
+    setQuestoes((l) => [...l, data])
+    abrir(data)
+  }
+
+  async function guardarImagens(imagens) {
+    await supabase.from('questoes').update({ imagens }).eq('id', q.id)
+    setQ((x) => ({ ...x, imagens }))
+    setQuestoes((l) => l.map((x) => (x.id === q.id ? { ...x, imagens } : x)))
+  }
+
+  async function enviarFigura(blob, ext = 'png') {
+    const { data: { user } } = await supabase.auth.getUser()
+    const caminho = `${user.id}/${q.id}/${Date.now()}.${ext}`
+    const { error } = await supabase.storage.from('imagens').upload(caminho, blob)
+    if (error) return setAviso('Erro ao enviar a figura.')
+    await guardarImagens([...(q.imagens ?? []), caminho])
+  }
+
+  async function aoAgirNoOriginal(tipo, { pagina: pg, recorte, blob }) {
+    if (!q) return
+    if (tipo === 'figura') await enviarFigura(blob)
+    if (tipo === 'regiao') editar({ origem: { pagina: pg, recorte } })
   }
 
   async function concluirProva() {
     await supabase.from('provas').update({ status: 'concluida' }).eq('id', provaId)
-    carregar()
+    setProva({ ...prova, status: 'concluida' })
   }
 
+  const contagem = useMemo(() => {
+    const c = { rascunho: 0, aprovada: 0, rejeitada: 0 }
+    questoes.forEach((x) => { c[x.status]++ })
+    return c
+  }, [questoes])
+
   if (!prova) return <p>Carregando…</p>
-  const visiveis = questoes.filter((q) => q.status === aba)
-  const conta = (s) => questoes.filter((q) => q.status === s).length
 
   return (
-    <>
-      <h2>Crivo — {prova.nome}</h2>
-      <div className="linha">
-        {originais.map((src, i) => <a key={src} href={src} target="_blank" rel="noreferrer">Arquivo original {i + 1}</a>)}
-        <button className="secundario" onClick={novaQuestao}>+ Adicionar questão manualmente</button>
-        {conta('rascunho') === 0 && questoes.length > 0 && prova.status !== 'concluida' &&
-          <button onClick={concluirProva}>Marcar prova como concluída</button>}
+    <div className="crivo">
+      <div className="crivo-topo">
+        <div>
+          <Link to="/importar" className="sutil">‹ Provas</Link>
+          <h2>Crivo: {prova.nome}</h2>
+          <p className="sutil">
+            {contagem.rascunho} a revisar · {contagem.aprovada} aprovadas · {contagem.rejeitada} rejeitadas
+          </p>
+        </div>
+        <div className="linha">
+          <button className="secundario" onClick={novaQuestao}>+ Nova questão</button>
+          {contagem.rascunho === 0 && questoes.length > 0 && prova.status !== 'concluida' &&
+            <button onClick={concluirProva}>Concluir prova</button>}
+        </div>
       </div>
-      <div className="abas">
-        {[['rascunho', 'A revisar'], ['aprovada', 'Aprovadas'], ['rejeitada', 'Rejeitadas']].map(([s, r]) => (
-          <button key={s} className={aba === s ? 'ativa' : ''} onClick={() => setAba(s)}>{r} ({conta(s)})</button>
+
+      <div className="fila">
+        {questoes.map((x) => (
+          <button key={x.id} title={ROTULO_STATUS[x.status]}
+            className={`chip ${x.status} ${x.id === atualId ? 'atual' : ''}`} onClick={() => trocar(x)}>
+            {x.numero ?? '?'}
+          </button>
         ))}
+        {questoes.length === 0 && <span className="sutil">Nenhuma questão ainda. Use “+ Nova questão” ou extraia pelo chat.</span>}
       </div>
-      {visiveis.length === 0 && <p className="sutil">Nada aqui.</p>}
-      {visiveis.map((q) => <EditorQuestao key={q.id} inicial={q} aoMudar={carregar} />)}
-    </>
+
+      <div className="crivo-grade">
+        <section className="painel-esquerdo">
+          <div className="abas">
+            <button className={painel === 'original' ? 'ativa' : ''} onClick={() => setPainel('original')}>Original</button>
+            <button className={painel === 'previa' ? 'ativa' : ''} onClick={() => setPainel('previa')} disabled={!q}>Prévia no banco</button>
+          </div>
+          <div style={{ display: painel === 'original' ? 'contents' : 'none' }}>
+            <VisorOriginal
+              paginas={paginas} pagina={pagina} onPagina={setPagina}
+              destaque={q?.origem?.recorte ? q.origem : null} onAcao={aoAgirNoOriginal}
+            />
+          </div>
+          {painel === 'previa' && q && (
+            <div className="previa"><QuestaoCard key={JSON.stringify(q)} q={q} previa /></div>
+          )}
+        </section>
+
+        <section className="painel-direito">
+          {!q && <p className="sutil">Selecione ou crie uma questão.</p>}
+          {q && (
+            <EditorCaixas
+              q={q} editar={editar} sujo={sujo} aviso={aviso}
+              onSalvar={salvar} onEnviarArquivo={(f) => enviarFigura(f, f.name.split('.').pop())}
+              onRemoverImagem={async (i) => {
+                await supabase.storage.from('imagens').remove([q.imagens[i]])
+                await guardarImagens(q.imagens.filter((_, j) => j !== i))
+              }}
+              onMoverImagem={(i, d) => {
+                const im = [...q.imagens]
+                ;[im[i], im[i + d]] = [im[i + d], im[i]]
+                guardarImagens(im)
+              }}
+            />
+          )}
+        </section>
+      </div>
+    </div>
   )
 }
 
-function EditorQuestao({ inicial, aoMudar }) {
-  const [q, setQ] = useState(inicial)
+function EditorCaixas({ q, editar, sujo, aviso, onSalvar, onEnviarArquivo, onRemoverImagem, onMoverImagem }) {
   const [imgs, setImgs] = useState([])
-  const [salvo, setSalvo] = useState(true)
-
   useEffect(() => {
     linksAssinados('imagens', q.imagens).then(setImgs).catch(() => setImgs([]))
   }, [q.imagens])
 
-  const set = (campo) => (e) => { setQ({ ...q, [campo]: e.target.value }); setSalvo(false) }
-  const setAlt = (letra) => (e) => {
-    setQ({ ...q, alternativas: q.alternativas.map((a) => (a.letra === letra ? { ...a, texto: e.target.value } : a)) })
-    setSalvo(false)
+  const qtd = q.alternativas.length
+  function mudarQuantidade(n) {
+    const alts = LETRAS.slice(0, n).map((letra) => q.alternativas.find((a) => a.letra === letra) ?? { letra, texto: '' })
+    editar({ alternativas: alts, gabarito: LETRAS.indexOf(q.gabarito) >= n ? null : q.gabarito })
   }
-
-  async function salvar(status) {
-    const campos = {
-      area: q.area || null, disciplina: q.disciplina || null, assunto: q.assunto || null,
-      dificuldade: q.dificuldade ? Number(q.dificuldade) : null,
-      numero: q.numero ? Number(q.numero) : null,
-      texto_base: q.texto_base || null, enunciado: q.enunciado, alternativas: q.alternativas,
-      gabarito: q.gabarito || null, comentario: q.comentario || null, nota_crivo: q.nota_crivo || null,
-    }
-    if (status) Object.assign(campos, { status, revisada_em: new Date().toISOString() })
-    if (status === 'aprovada' && (!campos.enunciado || !campos.gabarito || !campos.area)) {
-      return alert('Para aprovar, preencha ao menos área, enunciado e gabarito.')
-    }
-    await supabase.from('questoes').update(campos).eq('id', q.id)
-    if (status === 'aprovada') {
-      await supabase.from('provas').update({ status: 'em_crivo' }).eq('id', q.prova_id).eq('status', 'importando')
-    }
-    setSalvo(true)
-    if (status) aoMudar()
-  }
-
-  async function enviarImagem(e) {
-    const f = e.target.files[0]
-    if (!f) return
-    const { data: { user } } = await supabase.auth.getUser()
-    const caminho = `${user.id}/${q.id}/${Date.now()}.${f.name.split('.').pop()}`
-    await supabase.storage.from('imagens').upload(caminho, f)
-    const imagens = [...q.imagens, caminho]
-    await supabase.from('questoes').update({ imagens }).eq('id', q.id)
-    setQ({ ...q, imagens })
-  }
-
-  async function removerImagem(i) {
-    const caminho = q.imagens[i]
-    await supabase.storage.from('imagens').remove([caminho])
-    const imagens = q.imagens.filter((_, j) => j !== i)
-    await supabase.from('questoes').update({ imagens }).eq('id', q.id)
-    setQ({ ...q, imagens })
-  }
+  const setAlt = (letra, texto) => editar({ alternativas: q.alternativas.map((a) => (a.letra === letra ? { ...a, texto } : a)) })
 
   return (
-    <article className={`cartao editor ${q.status}`}>
-      <div className="linha">
-        <label>Nº<input type="number" value={q.numero ?? ''} onChange={set('numero')} style={{ width: 70 }} /></label>
-        <label>Área<select value={q.area ?? ''} onChange={set('area')}>
-          <option value="">—</option>{AREAS.map((a) => <option key={a}>{a}</option>)}</select></label>
-        <label>Disciplina<select value={q.disciplina ?? ''} onChange={set('disciplina')}>
-          <option value="">—</option>{(DISCIPLINAS[q.area] ?? Object.values(DISCIPLINAS).flat()).map((d) => <option key={d}>{d}</option>)}</select></label>
-        <label>Assunto<input value={q.assunto ?? ''} onChange={set('assunto')} /></label>
-        <label>Dificuldade<select value={q.dificuldade ?? ''} onChange={set('dificuldade')}>
-          <option value="">—</option><option value="1">Fácil</option><option value="2">Média</option><option value="3">Difícil</option></select></label>
+    <div className="caixas">
+      <div className="caixa-cabecalho">
+        <strong>Questão {q.numero ?? '?'}</strong>
+        <span className={`selo ${q.status}`}>{ROTULO_STATUS[q.status]}</span>
+        {q.origem?.recorte
+          ? <span className="sutil">Região marcada na pág. {q.origem.pagina}</span>
+          : <span className="sutil">Sem região marcada no original</span>}
       </div>
-      <label>Texto-base<textarea rows={3} value={q.texto_base ?? ''} onChange={set('texto_base')} /></label>
-      <div className="imagens">
-        {imgs.map((src, i) => (
-          <figure key={src}><img src={src} alt="" /><button className="link" onClick={() => removerImagem(i)}>remover</button></figure>
+
+      <fieldset className="caixa">
+        <legend>Texto de apoio</legend>
+        <textarea rows={5} value={q.texto_base ?? ''} placeholder="Texto, trecho, tabela ou situação-problema que antecede o comando (opcional)"
+          onChange={(e) => editar({ texto_base: e.target.value })} />
+      </fieldset>
+
+      <fieldset className="caixa">
+        <legend>Figura(s) e imagem(ns) de apoio</legend>
+        <div className="imagens">
+          {imgs.map((src, i) => (
+            <figure key={src}>
+              <img src={src} alt={`Figura ${i + 1}`} />
+              <figcaption>
+                <button className="link" disabled={i === 0} onClick={() => onMoverImagem(i, -1)}>‹</button>
+                <button className="link" onClick={() => onRemoverImagem(i)}>remover</button>
+                <button className="link" disabled={i === imgs.length - 1} onClick={() => onMoverImagem(i, 1)}>›</button>
+              </figcaption>
+            </figure>
+          ))}
+          <label className="botao-arquivo">+ enviar imagem
+            <input type="file" accept="image/*" hidden onChange={(e) => e.target.files[0] && onEnviarArquivo(e.target.files[0])} />
+          </label>
+        </div>
+        <p className="sutil">Ou use “Selecionar área” no original para recortar a figura.</p>
+      </fieldset>
+
+      <fieldset className="caixa">
+        <legend>Comando da questão</legend>
+        <textarea rows={3} value={q.enunciado ?? ''} placeholder="O que a questão pede"
+          onChange={(e) => editar({ enunciado: e.target.value })} />
+      </fieldset>
+
+      <fieldset className="caixa">
+        <legend>Alternativas</legend>
+        <div className="linha">
+          <div className="alternador">
+            <button className={qtd === 4 ? 'ativa' : ''} onClick={() => mudarQuantidade(4)}>A–D</button>
+            <button className={qtd === 5 ? 'ativa' : ''} onClick={() => mudarQuantidade(5)}>A–E</button>
+          </div>
+          <span className="sutil">Clique na letra para marcar o gabarito.</span>
+        </div>
+        {q.alternativas.map(({ letra, texto }) => (
+          <div key={letra} className={`alt-edicao ${q.gabarito === letra ? 'gabarito' : ''}`}>
+            <button className="letra" onClick={() => editar({ gabarito: letra })} title="Marcar como gabarito">{letra}</button>
+            <textarea rows={1} value={texto} onChange={(e) => setAlt(letra, e.target.value)} />
+          </div>
         ))}
-        <label className="botao-arquivo">+ imagem<input type="file" accept="image/*" onChange={enviarImagem} hidden /></label>
+      </fieldset>
+
+      <fieldset className="caixa">
+        <legend>Classificação</legend>
+        <div className="linha">
+          <label>Nº<input type="number" value={q.numero ?? ''} style={{ width: 70 }} onChange={(e) => editar({ numero: e.target.value })} /></label>
+          <label>Área<select value={q.area ?? ''} onChange={(e) => editar({ area: e.target.value, disciplina: '' })}>
+            <option value="">—</option>{AREAS.map((a) => <option key={a}>{a}</option>)}</select></label>
+          <label>Disciplina<select value={q.disciplina ?? ''} onChange={(e) => editar({ disciplina: e.target.value })}>
+            <option value="">—</option>{(DISCIPLINAS[q.area] ?? Object.values(DISCIPLINAS).flat()).map((d) => <option key={d}>{d}</option>)}</select></label>
+          <label>Dificuldade<select value={q.dificuldade ?? ''} onChange={(e) => editar({ dificuldade: e.target.value })}>
+            <option value="">—</option><option value="1">Fácil</option><option value="2">Média</option><option value="3">Difícil</option></select></label>
+        </div>
+        <label>Assunto<input value={q.assunto ?? ''} onChange={(e) => editar({ assunto: e.target.value })} /></label>
+      </fieldset>
+
+      <fieldset className="caixa">
+        <legend>Resolução e notas</legend>
+        <label>Resolução comentada<textarea rows={2} value={q.comentario ?? ''} onChange={(e) => editar({ comentario: e.target.value })} /></label>
+        <label>Nota do crivo<input value={q.nota_crivo ?? ''} placeholder="Ex.: gabarito conferido no oficial; questão anulada…"
+          onChange={(e) => editar({ nota_crivo: e.target.value })} /></label>
+      </fieldset>
+
+      {aviso && <p className="erro">{aviso}</p>}
+      <div className="acoes-fixas">
+        <button className="secundario" disabled={!sujo} onClick={() => onSalvar()}>{sujo ? 'Salvar' : 'Salvo'}</button>
+        {q.status !== 'rascunho' && <button className="secundario" onClick={() => onSalvar('rascunho')}>Voltar para revisão</button>}
+        {q.status !== 'rejeitada' && <button className="perigo" onClick={() => onSalvar('rejeitada')}>Rejeitar</button>}
+        {q.status !== 'aprovada' && <button onClick={() => onSalvar('aprovada')}>Aprovar e próxima</button>}
       </div>
-      <label>Enunciado<textarea rows={3} value={q.enunciado} onChange={set('enunciado')} /></label>
-      {q.alternativas.map(({ letra, texto }) => (
-        <label key={letra} className="alt-edicao">
-          <input type="radio" name={`gab-${q.id}`} checked={q.gabarito === letra} onChange={() => { setQ({ ...q, gabarito: letra }); setSalvo(false) }} title="Marcar como gabarito" />
-          <b>{letra}</b><input value={texto} onChange={setAlt(letra)} />
-        </label>
-      ))}
-      <label>Resolução comentada<textarea rows={2} value={q.comentario ?? ''} onChange={set('comentario')} /></label>
-      <label>Nota do crivo<input value={q.nota_crivo ?? ''} onChange={set('nota_crivo')} placeholder="Ex.: gabarito conferido no oficial; questão anulada…" /></label>
-      <div className="linha acoes">
-        <button className="secundario" disabled={salvo} onClick={() => salvar()}>Salvar</button>
-        {q.status !== 'aprovada' && <button onClick={() => salvar('aprovada')}>Aprovar</button>}
-        {q.status !== 'rejeitada' && <button className="perigo" onClick={() => salvar('rejeitada')}>Rejeitar</button>}
-        {q.status !== 'rascunho' && <button className="secundario" onClick={() => salvar('rascunho')}>Voltar para revisão</button>}
-      </div>
-    </article>
+    </div>
   )
 }
-
