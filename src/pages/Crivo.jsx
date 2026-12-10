@@ -4,6 +4,7 @@ import { linksAssinados, supabase } from '../supabase'
 import { AREAS, DISCIPLINAS, LETRAS, alternativasVazias } from '../constantes'
 import VisorOriginal, { usePaginas } from '../components/VisorOriginal'
 import QuestaoCard from '../components/QuestaoCard'
+import { montarCaixas } from '../leitura'
 
 const ROTULO_STATUS = { rascunho: 'A revisar', aprovada: 'Aprovada', rejeitada: 'Rejeitada' }
 
@@ -86,14 +87,43 @@ export default function Crivo() {
     }
   }
 
-  async function novaQuestao() {
-    if (sujo && !confirm('Há alterações não salvas nesta questão. Descartar?')) return
-    const numero = Math.max(0, ...questoes.map((x) => x.numero ?? 0)) + 1
-    const { data } = await supabase.from('questoes').insert({
-      prova_id: provaId, numero, enunciado: '', alternativas: alternativasVazias(), origem: { pagina },
+  async function novaQuestao(campos = {}) {
+    if (sujo && !confirm('Há alterações não salvas nesta questão. Descartar?')) return null
+    const numero = campos.numero ?? Math.max(0, ...questoes.map((x) => x.numero ?? 0)) + 1
+    const { data, error } = await supabase.from('questoes').insert({
+      prova_id: provaId, enunciado: '', alternativas: alternativasVazias(), origem: { pagina },
+      ...campos, numero,
     }).select().single()
-    setQuestoes((l) => [...l, data])
+    if (error) { setAviso('Erro ao criar a questão.'); return null }
+    setQuestoes((l) => [...l, data].sort((a, b) => (a.numero ?? 0) - (b.numero ?? 0)))
     abrir(data)
+    return data
+  }
+
+  // Preenche as caixas a partir do texto lido no original
+  async function preencherComLeitura(texto, origem, nova) {
+    const c = montarCaixas(texto)
+    const campos = {
+      texto_base: c.texto_base, enunciado: c.enunciado, origem,
+      ...(c.alternativas.length ? { alternativas: c.alternativas } : {}),
+    }
+    const avisos = [...c.avisos]
+    if (nova) {
+      const repetida = c.numero && questoes.some((x) => x.numero === c.numero)
+      if (repetida) avisos.push(`Já existe uma questão ${c.numero}; confira o número.`)
+      const criada = await novaQuestao({ ...campos, numero: repetida ? undefined : c.numero ?? undefined })
+      if (!criada) return
+    } else {
+      const temConteudo = q.enunciado?.trim() || q.texto_base?.trim() || q.alternativas.some((a) => a.texto.trim())
+      if (temConteudo && !confirm(`Substituir o conteúdo da questão ${q.numero ?? ''} pelo texto lido?`)) return
+      if (c.numero) campos.numero = c.numero
+      if (c.alternativas.length && LETRAS.indexOf(q.gabarito) >= c.alternativas.length) campos.gabarito = null
+      editar(campos)
+    }
+    setAviso([
+      'Caixas preenchidas pela leitura automática: confira o texto e, se houver figura, recorte-a do original.',
+      ...avisos,
+    ].join(' '))
   }
 
   async function guardarImagens(imagens) {
@@ -110,8 +140,10 @@ export default function Crivo() {
     await guardarImagens([...(q.imagens ?? []), caminho])
   }
 
-  async function aoAgirNoOriginal(tipo, { pagina: pg, recorte, blob }) {
+  async function aoAgirNoOriginal(tipo, { pagina: pg, recorte, blob, texto }) {
+    if (tipo === 'ler-nova') return preencherComLeitura(texto, { pagina: pg, recorte }, true)
     if (!q) return
+    if (tipo === 'ler') return preencherComLeitura(texto, { pagina: pg, recorte }, false)
     if (tipo === 'figura') await enviarFigura(blob)
     if (tipo === 'regiao') editar({ origem: { pagina: pg, recorte } })
   }
@@ -140,7 +172,7 @@ export default function Crivo() {
           </p>
         </div>
         <div className="linha">
-          <button className="secundario" onClick={novaQuestao}>+ Nova questão</button>
+          <button className="secundario" onClick={() => novaQuestao()}>+ Nova questão</button>
           {contagem.rascunho === 0 && questoes.length > 0 && prova.status !== 'concluida' &&
             <button onClick={concluirProva}>Concluir prova</button>}
         </div>
@@ -153,7 +185,7 @@ export default function Crivo() {
             {x.numero ?? '?'}
           </button>
         ))}
-        {questoes.length === 0 && <span className="sutil">Nenhuma questão ainda. Use “+ Nova questão” ou extraia pelo chat.</span>}
+        {questoes.length === 0 && <span className="sutil">Nenhuma questão ainda. Clique em “Selecionar área”, arraste sobre uma questão do original e escolha “Ler como nova questão”.</span>}
       </div>
 
       <div className="crivo-grade">
@@ -165,7 +197,7 @@ export default function Crivo() {
           <div style={{ display: painel === 'original' ? 'contents' : 'none' }}>
             <VisorOriginal
               paginas={paginas} pagina={pagina} onPagina={setPagina}
-              destaque={q?.origem?.recorte ? q.origem : null} onAcao={aoAgirNoOriginal}
+              destaque={q?.origem?.recorte ? q.origem : null} onAcao={aoAgirNoOriginal} temQuestao={Boolean(q)}
             />
           </div>
           {painel === 'previa' && q && (
@@ -289,7 +321,7 @@ function EditorCaixas({ q, editar, sujo, aviso, onSalvar, onEnviarArquivo, onRem
           onChange={(e) => editar({ nota_crivo: e.target.value })} /></label>
       </fieldset>
 
-      {aviso && <p className="erro">{aviso}</p>}
+      {aviso && <p className={aviso.startsWith('Caixas preenchidas') ? 'aviso-info' : 'erro'}>{aviso}</p>}
       <div className="acoes-fixas">
         <button className="secundario" disabled={!sujo} onClick={() => onSalvar()}>{sujo ? 'Salvar' : 'Salvo'}</button>
         {q.status !== 'rascunho' && <button className="secundario" onClick={() => onSalvar('rascunho')}>Voltar para revisão</button>}

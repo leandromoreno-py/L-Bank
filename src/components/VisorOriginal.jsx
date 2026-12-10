@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { textoDoPdf, textoPorOcr } from '../leitura'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -31,7 +32,7 @@ const limitar = (v) => Math.min(1, Math.max(0, v))
 
 // Mostra uma página do original, com zoom, destaque da região da questão
 // e seleção de área (para recortar figura ou marcar a região da questão)
-export default function VisorOriginal({ paginas, pagina, onPagina, destaque, onAcao }) {
+export default function VisorOriginal({ paginas, pagina, onPagina, destaque, onAcao, temQuestao = true }) {
   const canvasRef = useRef(null)
   const rolagemRef = useRef(null)
   const [zoom, setZoom] = useState(1)
@@ -39,6 +40,7 @@ export default function VisorOriginal({ paginas, pagina, onPagina, destaque, onA
   const [inicio, setInicio] = useState(null)
   const [sel, setSel] = useState(null)
   const [ocupado, setOcupado] = useState(false)
+  const [status, setStatus] = useState('')
 
   const total = paginas?.length ?? 0
   const atual = Math.min(Math.max(1, pagina), Math.max(1, total))
@@ -103,24 +105,51 @@ export default function VisorOriginal({ paginas, pagina, onPagina, destaque, onA
     if (sel && (sel.w < 0.01 || sel.h < 0.005)) setSel(null)
   }
 
-  function recortar() {
+  function recortarCanvas(escala = 1) {
     const c = canvasRef.current
     const sx = Math.round(sel.x * c.width), sy = Math.round(sel.y * c.height)
     const sw = Math.round(sel.w * c.width), sh = Math.round(sel.h * c.height)
     const o = document.createElement('canvas')
-    o.width = sw
-    o.height = sh
-    o.getContext('2d').drawImage(c, sx, sy, sw, sh, 0, 0, sw, sh)
-    return new Promise((ok) => o.toBlob(ok, 'image/png'))
+    o.width = sw * escala
+    o.height = sh * escala
+    const ctx = o.getContext('2d')
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, o.width, o.height)
+    ctx.drawImage(c, sx, sy, sw, sh, 0, 0, o.width, o.height)
+    return o
+  }
+
+  // Lê o texto da área: do próprio PDF se houver; senão, por OCR
+  async function lerTexto() {
+    const pg = paginas[atual - 1]
+    if (pg.tipo === 'pdf') {
+      setStatus('Lendo o texto do PDF…')
+      const texto = await textoDoPdf(await pg.doc.getPage(pg.p), sel)
+      if (texto.replace(/\s/g, '').length >= 15) return texto
+    }
+    setStatus('Reconhecendo o texto da imagem (a primeira leitura baixa o leitor e demora um pouco)…')
+    const c = recortarCanvas(1)
+    const escala = c.width < 1400 ? Math.min(3, 1400 / c.width) : 1
+    return textoPorOcr(escala > 1 ? recortarCanvas(escala) : c, (p) => setStatus(`Reconhecendo o texto… ${p}%`))
   }
 
   async function agir(tipo) {
     setOcupado(true)
-    const blob = tipo === 'figura' ? await recortar() : null
-    await onAcao(tipo, { pagina: atual, recorte: sel, blob })
+    try {
+      const extra = {}
+      if (tipo === 'figura') extra.blob = await new Promise((ok) => recortarCanvas().toBlob(ok, 'image/png'))
+      if (tipo === 'ler' || tipo === 'ler-nova') extra.texto = await lerTexto()
+      await onAcao(tipo, { pagina: atual, recorte: sel, ...extra })
+      setSel(null)
+      setSelecionando(false)
+    } catch (e) {
+      console.error(e)
+      setStatus('Não foi possível ler essa área.')
+      setOcupado(false)
+      return
+    }
+    setStatus('')
     setOcupado(false)
-    setSel(null)
-    setSelecionando(false)
   }
 
   const caixa = (r) => ({ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` })
@@ -139,14 +168,17 @@ export default function VisorOriginal({ paginas, pagina, onPagina, destaque, onA
           {selecionando ? 'Selecionando…' : 'Selecionar área'}
         </button>
       </div>
-      {selecionando && !sel && <p className="visor-dica">Arraste sobre a página para marcar uma figura ou a região da questão.</p>}
+      {selecionando && !sel && <p className="visor-dica">Arraste sobre a página para selecionar a questão inteira (para ler) ou só uma figura.</p>}
       {sel && (
         <div className="visor-dica">
-          <button disabled={ocupado} onClick={() => agir('figura')}>Usar como figura</button>
-          <button disabled={ocupado} className="secundario" onClick={() => agir('regiao')}>Marcar como região da questão</button>
-          <button className="link" onClick={() => setSel(null)}>cancelar</button>
+          <button disabled={ocupado || !temQuestao} onClick={() => agir('ler')} title="Lê a área e preenche as caixas da questão aberta">Ler e preencher</button>
+          <button disabled={ocupado} className="secundario" onClick={() => agir('ler-nova')} title="Lê a área e cria uma nova questão com ela">Ler como nova questão</button>
+          <button disabled={ocupado || !temQuestao} className="secundario" onClick={() => agir('figura')}>Usar como figura</button>
+          <button disabled={ocupado || !temQuestao} className="secundario" onClick={() => agir('regiao')}>Só marcar região</button>
+          <button className="link" disabled={ocupado} onClick={() => setSel(null)}>cancelar</button>
         </div>
       )}
+      {status && <p className="visor-dica">{status}</p>}
       <div className="visor-rolagem" ref={rolagemRef}>
         {paginas === null && <p className="sutil">Carregando o original…</p>}
         {paginas?.length === 0 && <p className="sutil">Esta prova não tem arquivo original.</p>}
