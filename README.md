@@ -14,7 +14,7 @@ App pessoal para transformar provas e simulados (PDF ou fotos) em um banco de qu
 
 ## Configuração
 
-1. **Supabase:** crie um projeto e rode `supabase/migrations/001_esquema_inicial.sql` no SQL Editor.
+1. **Supabase:** projeto `dsymivsskaayeizminhx`, com as migrações de `supabase/migrations/` já aplicadas.
 2. **Usuário:** em *Authentication → Users → Add user*, crie seu login (e-mail + senha). Em *Authentication → Sign In / Providers*, desative "Allow new users to sign up".
 3. **Chaves:** copie a *Project URL* e a *anon/publishable key* (Settings → API).
 4. **Rodar local:**
@@ -23,7 +23,7 @@ App pessoal para transformar provas e simulados (PDF ou fotos) em um banco de qu
    npm install
    npm run dev
    ```
-5. **Publicar:** no GitHub, em *Settings → Secrets and variables → Actions*, crie `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`. Em *Settings → Pages*, escolha *Source: GitHub Actions*. Cada push na `main` publica o site.
+5. **Publicar:** em *Settings → Pages*, escolha *Source: GitHub Actions*. A URL e a chave pública do Supabase já estão em `.github/workflows/deploy.yml`. Cada push na `main` publica o site.
 
 ## Estrutura
 
